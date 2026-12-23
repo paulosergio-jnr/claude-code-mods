@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
-import type { AgentNode, AgentState, Flow, FlowKind } from '../types'
+import type { AgentNode, AgentState, Flow, FlowKind, View } from '../types'
 
 const PANE = 'agent-flow'
 const MAIN = 'main'
@@ -9,6 +9,7 @@ const ORCHESTRATOR: AgentNode = { id: MAIN, label: 'orchestrator', type: 'main',
 
 const agents = atom({ plugin: 'agent-flow', key: 'agents' } as const, [ORCHESTRATOR])
 const flows = atom({ plugin: 'agent-flow', key: 'flows' } as const, [])
+const view = atom({ plugin: 'agent-flow', key: 'view' } as const, {} as View)
 
 const clip = (text: string, max = 80) => {
   const line = text.replace(/\s+/g, ' ').trim()
@@ -54,8 +55,29 @@ async function known($: EngineInterface, id: string) {
   return (await read($, agents)).some(a => a.id === id)
 }
 
-function openPane($: EngineInterface) {
-  return $.ui.open({ id: PANE, title: 'Agent flow' })
+// Only a pane the person asked for, or clicked, takes the keyboard.
+function openPane($: EngineInterface, isFocused = false) {
+  return $.ui.open(isFocused ? { id: PANE, title: 'Agent flow', focus: true } : { id: PANE, title: 'Agent flow' })
+}
+
+const isOpen = async ($: EngineInterface) => (await $.ui.panes()).some(p => p.id === PANE)
+
+// Agent ids in the order the timeline draws them: each parent, then its children.
+function laneOrder(list: AgentNode[], id = MAIN): string[] {
+  return [id, ...list.filter(a => a.parentId === id).flatMap(a => laneOrder(list, a.id))]
+}
+
+const toggleDetails = ($: EngineInterface, id: string) =>
+  update($, view, v => ({ cursor: id, selected: v.selected === id ? undefined : id }))
+
+// Moves the cursor a lane up or down; open details follow it.
+async function moveCursor($: EngineInterface, by: 1 | -1) {
+  const order = laneOrder(await read($, agents))
+  await update($, view, v => {
+    const at = order.indexOf(v.cursor ?? '')
+    const cursor = order[at < 0 ? 0 : Math.max(0, Math.min(order.length - 1, at + by))]
+    return { cursor, selected: v.selected === undefined ? undefined : cursor }
+  })
 }
 
 type AutoOpen = 'never' | 'on-subagent' | 'always'
@@ -65,13 +87,17 @@ export const register: Register = (on, options) => {
   const autoOpen = AUTO_OPEN.find(v => v === options.autoOpen) ?? 'on-subagent'
 
   on('session.start', async ($, e, next) => {
-    await $.command.register({ name: 'agent-flow', description: 'Show the orchestrator and its subagents in an animated pane' })
+    await $.command.register({ name: 'agent-flow', description: 'Show or hide the animated pane of the orchestrator and its subagents' })
     if (autoOpen === 'always') void openPane($).catch(() => undefined)
     return next(e)
   })
 
   on('command.run', { command: 'agent-flow' }, async $ => {
-    await openPane($)
+    if (await isOpen($)) {
+      await $.ui.close({ id: PANE })
+      return { text: 'Agent flow pane closed.' }
+    }
+    await openPane($, true)
     return { text: 'Agent flow pane opened.' }
   })
 
@@ -110,7 +136,7 @@ export const register: Register = (on, options) => {
     await patch($, parent, a => (a.status === 'working' ? moveTo(a, 'waiting', now) : a))
     await flow($, parent, node.id, 'task', e.prompt)
 
-    if (autoOpen !== 'never' && !(await $.ui.panes()).some(p => p.id === PANE)) void openPane($).catch(() => undefined)
+    if (autoOpen !== 'never' && !(await isOpen($))) void openPane($).catch(() => undefined)
     return started
   })
 
@@ -206,21 +232,40 @@ export const register: Register = (on, options) => {
     return next(e)
   })
 
+  // A click on a lane, posted by the graph. As a click on a Button does, it gives the pane
+  // the keyboard; the engine refuses that while the prompt holds text.
+  on('ui.message', async ($, e, next) => {
+    const id = (e.data as { toggle?: unknown } | null)?.toggle
+    if (typeof id === 'string' && (await known($, id))) {
+      await toggleDetails($, id)
+      await openPane($, true).catch(() => undefined)
+    }
+    return next(e)
+  })
+
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
     const list = await read($, agents)
     const recent = await read($, flows)
+    const shown = await read($, view)
     const now = await $.clock.now()
 
     if (e.surface === 'terminal' || e.surface === 'desktop') {
       const { Box, Client, Button } = $.ui.resolve(e)
       return (
         <Box flexDirection="column" flexGrow={1}>
-          <Client key="graph" module="./graph.tsx" props={{ agents: list, flows: recent, now }} flexGrow={1} />
-          <Box marginTop={1}>
-            <Button key="clear" onPress={async () => {
+          <Client key="graph" module="./graph.tsx" props={{ agents: list, flows: recent, view: shown, now }} flexGrow={1} />
+          <Box marginTop={1} flexDirection="row" flexWrap="wrap" columnGap={1}>
+            <Button key="prev" hotkey="k" onPress={() => moveCursor($, -1)}>prev</Button>
+            <Button key="next" hotkey="j" onPress={() => moveCursor($, 1)}>next</Button>
+            <Button key="details" hotkey="d" onPress={() => toggleDetails($, shown.cursor ?? MAIN)}>details</Button>
+            <Button key="clear" hotkey="c" onPress={async () => {
               await update($, agents, all => all.filter(a => a.id === MAIN || a.status === 'working'))
               await update($, flows, () => [])
+              const left = await read($, agents)
+              const kept = (id?: string) => (left.some(a => a.id === id) ? id : undefined)
+              await update($, view, v => ({ cursor: kept(v.cursor), selected: kept(v.selected) }))
             }}>clear finished</Button>
+            <Button key="close" hotkey="q" onPress={() => $.ui.close({ id: PANE })}>close</Button>
           </Box>
         </Box>
       )

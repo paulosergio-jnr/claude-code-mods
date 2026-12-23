@@ -29,11 +29,12 @@ Inside Claude Code:
 | **Colours** | 🟧 orange thinking, 🟦 blue acting (running a tool), 🟩 green waiting (idle, or for its subagents). |
 | **Messages** | A `●` drops from a parent to where a subagent starts (`╰`), and the result climbs back (`╯`, `◆`) where it ends. Spinners, packets and the shimmer on running agents keep moving between events. |
 | **Summary rows** | One compact row per agent at the foot of the pane: badge and name, a bar of how long it ran against the whole run (filled part coloured by its thinking, acting and waiting time, the rest dotted), its tool or `done 12s`, and its tokens in and out (`↑12k` `↓2k`). |
-| **Details** | Click a lane or a row, or use ↑/↓ and Enter, to open a strip with the agent's type, model, tokens, cache hit rate, tool counts, skills, task and result. It sits between the timeline and the summary rows, and shows only while an agent is selected. |
+| **Details** | Click a lane or a row, or move with `j`/`k` and press `d`, to open a strip with the agent's type, model, tokens, cache hit rate, tool counts, skills, task and result. It sits between the timeline and the summary rows, and shows only while an agent is selected. |
 
 ## Use
 
-- `/agent-flow` opens the pane at any time.
+- `/agent-flow` opens the pane at any time and gives it the keyboard; run it again to close it.
+- With the keyboard in the pane: `j` next lane, `k` previous lane, `d` details, `c` clear finished, `q` close. Tab walks the buttons and Esc returns to the prompt.
 - **clear finished** removes finished subagents and the interactions drawn between them.
 
 **Where it runs:** terminal and desktop get the animated view (below 80 columns the timeline narrows to a short bar per lane); VS Code and mobile get a plain list.

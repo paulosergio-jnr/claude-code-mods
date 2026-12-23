@@ -1,9 +1,9 @@
 import type { ClientModule, RenderElement } from 'claude-code'
 
-import type { AgentNode, AgentState, Flow } from '../types'
+import type { AgentNode, AgentState, Flow, View } from '../types'
 
-type Props = { agents: AgentNode[]; flows: Flow[]; now: number }
-type State = { frame: number; selected?: string; cursor?: string }
+type Props = { agents: AgentNode[]; flows: Flow[]; view: View; now: number }
+type State = { frame: number }
 
 const TICK_MS = 90
 const TRAVEL_MS = 900 // how long a packet takes to cross between lanes
@@ -26,9 +26,9 @@ const KIND_GLYPH = { task: '●', result: '◆', message: '✉' } as const
 const PROMPT_LINES = 12
 const ANSWER_LINES = 8
 
-// What the latest drawing laid out, for the pointer and key listeners: the
-// agent each drawn line belongs to, and the lanes in tree order.
-const layout: { owners: (string | undefined)[]; order: string[] } = { owners: [], order: [] }
+// What the latest drawing laid out, for the pointer listener: the agent each
+// drawn line belongs to.
+const layout: { owners: (string | undefined)[] } = { owners: [] }
 
 // The hooks module's clock, as an offset from this one. It times only the
 // animations (packets, new-lane highlight); the axis itself is the run's time.
@@ -113,27 +113,20 @@ const GraphView: ClientModule<Props, State> = (props, surface) => {
   const live = Date.now() + clockOffset
 
   const state: State = surface.state ?? { frame: 0 }
-  const set = (change: Partial<State>) => surface.setState({ ...(surface.state ?? state), ...change })
-  const select = (id: string) => set({ cursor: id, selected: surface.state?.selected === id ? undefined : id })
 
+  // No onKey here: a Client that listens for keys takes the whole keyboard at
+  // the first click. The pane's Buttons in register.tsx handle the keys.
   if (surface.state === undefined) {
-    surface.every(TICK_MS, () => set({ frame: (surface.state?.frame ?? 0) + 1 }))
+    surface.every(TICK_MS, () => surface.setState({ frame: (surface.state?.frame ?? 0) + 1 }))
     surface.onPointer(e => {
       if (e.type !== 'down' || e.button !== 'left') return
       const id = layout.owners[e.y]
-      if (id) select(id)
-    })
-    surface.onKey(e => {
-      const order = layout.order
-      if (order.length === 0) return
-      const at = order.indexOf(surface.state?.cursor ?? '')
-      if (e.key === 'down' || e.key === 'j') set({ cursor: order[Math.min(order.length - 1, at + 1)] })
-      else if (e.key === 'up' || e.key === 'k') set({ cursor: order[Math.max(0, at - 1)] })
-      else if ((e.key === 'return' || e.key === ' ') && at >= 0) select(order[at] as string)
+      if (id) surface.post({ toggle: id })
     })
     surface.setState(state)
   }
-  const { frame, selected, cursor } = state
+  const { frame } = state
+  const { selected, cursor } = props.view
   const width = surface.columns > 0 ? surface.columns : 80
   const isNarrow = width < NARROW
 
@@ -381,13 +374,11 @@ const GraphView: ClientModule<Props, State> = (props, surface) => {
       ))}
     </Text>,
   )
-  push(<Text dimColor wrap="truncate">click a lane (or ↑/↓ and enter) for details</Text>)
+  push(<Text dimColor wrap="truncate">click a lane for details · j/k move · d details · c clear · q close</Text>)
 
   // --- timeline
 
-  const order: string[] = []
   lanes.forEach(({ a, guides, isLast, depth }, row) => {
-    order.push(a.id)
     const s = stateOf(a)
     const isWorking = a.status === 'working' && s !== 'waiting'
     const isCursor = cursor === a.id
@@ -509,7 +500,6 @@ const GraphView: ClientModule<Props, State> = (props, surface) => {
   bottom.forEach((el, i) => push(el, bottomOwners[i]))
 
   layout.owners = allOwners
-  layout.order = order
 
   return <Box flexDirection="column">{all}</Box>
 }

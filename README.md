@@ -41,7 +41,7 @@
 
 | Mod | What it does | Shows up as | Open it with |
 | --- | --- | --- | --- |
-| 🛰️ [**agent-flow**](mods/agent-flow) | Animated timeline pane of the orchestrator and its subagents: who is thinking, acting or waiting, and the messages between them. | Side pane | `/agent-flow`, or by itself when a subagent spawns |
+| 🛰️ [**agent-flow**](mods/agent-flow) | Animated timeline pane of the orchestrator and its subagents: who is thinking, acting or waiting, and the messages between them. | Side pane | `/agent-flow` (again to close), or by itself when a subagent spawns |
 | 📊 [**usage-band**](mods/usage-band) | Band above the prompt showing the model and effort, context %, cache hit rate, and session and weekly limits, with a click-to-open side pane that breaks down context, cache, tools, skills and MCP. | Band above the prompt, side pane | Always on; click `[?]` for the pane |
 | 🧵 [**threads**](mods/threads) | Side pane to track open questions, doubts and ideas as threads, per session or saved per project, with threads Claude suggests for you to accept or dismiss. | Side pane, slash commands | `/threads`, `/thread <text>` |
 
