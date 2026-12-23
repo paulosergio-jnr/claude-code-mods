@@ -54,7 +54,7 @@ test('a subagent shows as working, then done, with its task and result', async (
   for await (const _ of step) void _
   await step.result
   expect(await ui.find({ in: 'graph', text: /↑1\.5k in ↓250 out/ })).toBeDefined()
-  expect(await ui.find({ in: 'graph', text: /↑1\.5k\s+↓250/ })).toBeDefined()
+  expect(await ui.find({ key: 'row-sub-1', text: /↑1\.5k\s+↓250/ })).toBeDefined()
 
   await clock.advance(1200)
   await $.turn.complete({
@@ -68,23 +68,22 @@ test('a subagent shows as working, then done, with its task and result', async (
   await ui.advance(500)
   expect(await ui.find({ in: 'graph', text: /1 finished/ })).toBeDefined()
 
-  // Rows 0-2 are the header, 3 is the orchestrator, 4 the subagent.
   expect(await ui.find({ in: 'graph', text: /cache read 500/ })).toBeUndefined()
-  await ui.pointer({ type: 'down', button: 'left', x: 8, y: 4, in: 'graph' })
+  await ui.press({ key: 'lane-sub-1' })
   expect(await ui.find({ in: 'graph', text: /cache read 500/ })).toBeDefined()
   expect(await ui.find({ in: 'graph', text: /effort\s+high/ })).toBeDefined()
   expect(await ui.find({ in: 'graph', text: /cache\s+33% hit rate/ })).toBeDefined()
   expect(await ui.find({ in: 'graph', text: /cache read 500/ })).toBeDefined()
-  await ui.pointer({ type: 'down', button: 'left', x: 8, y: 4, in: 'graph' })
+  await ui.press({ key: 'lane-sub-1' })
   expect(await ui.find({ in: 'graph', text: /cache read 500/ })).toBeUndefined()
 
-  // The cursor is on the subagent's lane, where the click left it.
-  await ui.press({ key: 'details' })
+  // The summary row opens the same details; another lane's replace them.
+  await ui.press({ key: 'row-sub-1' })
   expect(await ui.find({ in: 'graph', text: /cache read 500/ })).toBeDefined()
-  await ui.press({ key: 'prev' })
+  await ui.press({ key: 'lane-main' })
   expect(await ui.find({ in: 'graph', text: /last prompt/ })).toBeDefined()
   expect(await ui.find({ in: 'graph', text: /cache read 500/ })).toBeUndefined()
-  await ui.press({ key: 'next' })
+  await ui.press({ key: 'lane-sub-1' })
   expect(await ui.find({ in: 'graph', text: /cache read 500/ })).toBeDefined()
 
   await ui.press({ key: 'clear' })
@@ -121,6 +120,8 @@ test('every agent keeps its lane and its summary row', async ($, on) => {
   expect(await ui.find({ in: 'graph', text: /job 30(?!\d)/ })).toBeDefined()
   expect(await ui.find({ in: 'graph', text: /job 1(?!\d)/ })).toBeDefined()
   expect(await ui.find({ in: 'graph', text: /orchestrator/ })).toBeDefined()
+  expect(await ui.find({ key: 'row-sub-1' })).toBeDefined()
+  expect(await ui.find({ key: 'row-sub-30' })).toBeDefined()
 })
 
 test('/agent-flow opens the pane with the keyboard, then closes it', async ($, on) => {
@@ -154,7 +155,7 @@ test('/agent-flow opens the pane with the keyboard, then closes it', async ($, o
 
   await run()
   const ui = await $.ui.mount({ plugin: 'agent-flow', surface: 'terminal', ...PANE })
-  await ui.pointer({ type: 'down', button: 'left', x: 8, y: 3, in: 'graph' })
+  await ui.press({ key: 'lane-main' })
   expect(focus).toEqual([true, true, true])
   await ui.press({ key: 'close' })
   expect(panes.length).toBe(0)

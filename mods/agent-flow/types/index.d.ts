@@ -42,8 +42,8 @@ export type Flow = {
   at: number
 }
 
-/** The lane the cursor is on, and the one whose details are open. */
-export type View = { cursor?: string; selected?: string }
+/** The agent whose details are open, if any. */
+export type View = { selected?: string }
 
 declare module 'claude-code' {
   interface PluginState {

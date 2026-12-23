@@ -2,9 +2,10 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
 import type { AgentNode, AgentState, Flow, FlowKind, View } from '../types'
+import { MAIN } from './shared'
+import { summaryRows } from './summary'
 
 const PANE = 'agent-flow'
-const MAIN = 'main'
 const ORCHESTRATOR: AgentNode = { id: MAIN, label: 'orchestrator', type: 'main', status: 'idle', tools: 0 }
 
 const agents = atom({ plugin: 'agent-flow', key: 'agents' } as const, [ORCHESTRATOR])
@@ -62,22 +63,11 @@ function openPane($: EngineInterface, isFocused = false) {
 
 const isOpen = async ($: EngineInterface) => (await $.ui.panes()).some(p => p.id === PANE)
 
-// Agent ids in the order the timeline draws them: each parent, then its children.
-function laneOrder(list: AgentNode[], id = MAIN): string[] {
-  return [id, ...list.filter(a => a.parentId === id).flatMap(a => laneOrder(list, a.id))]
-}
-
-const toggleDetails = ($: EngineInterface, id: string) =>
-  update($, view, v => ({ cursor: id, selected: v.selected === id ? undefined : id }))
-
-// Moves the cursor a lane up or down; open details follow it.
-async function moveCursor($: EngineInterface, by: 1 | -1) {
-  const order = laneOrder(await read($, agents))
-  await update($, view, v => {
-    const at = order.indexOf(v.cursor ?? '')
-    const cursor = order[at < 0 ? 0 : Math.max(0, Math.min(order.length - 1, at + by))]
-    return { cursor, selected: v.selected === undefined ? undefined : cursor }
-  })
+// A press on an agent's lane or row. It gives the pane the keyboard too; the engine
+// refuses that while the prompt holds text.
+async function toggleDetails($: EngineInterface, id: string) {
+  await update($, view, v => (v.selected === id ? {} : { selected: id }))
+  await openPane($, true).catch(() => undefined)
 }
 
 type AutoOpen = 'never' | 'on-subagent' | 'always'
@@ -232,14 +222,10 @@ export const register: Register = (on, options) => {
     return next(e)
   })
 
-  // A click on a lane, posted by the graph. As a click on a Button does, it gives the pane
-  // the keyboard; the engine refuses that while the prompt holds text.
+  // A click on a lane, posted by the graph.
   on('ui.message', async ($, e, next) => {
     const id = (e.data as { toggle?: unknown } | null)?.toggle
-    if (typeof id === 'string' && (await known($, id))) {
-      await toggleDetails($, id)
-      await openPane($, true).catch(() => undefined)
-    }
+    if (typeof id === 'string' && (await known($, id))) await toggleDetails($, id)
     return next(e)
   })
 
@@ -250,20 +236,31 @@ export const register: Register = (on, options) => {
     const now = await $.clock.now()
 
     if (e.surface === 'terminal' || e.surface === 'desktop') {
-      const { Box, Client, Button } = $.ui.resolve(e)
+      const { Box, Client, Button, Text } = $.ui.resolve(e)
       return (
         <Box flexDirection="column" flexGrow={1}>
           <Client key="graph" module="./graph.tsx" props={{ agents: list, flows: recent, view: shown, now }} flexGrow={1} />
+          {/* The rows are drawn here, not in the graph: Tab reaches no Button inside a Client. */}
+          <Box marginTop={1} flexDirection="column">
+            {summaryRows(list, now, e.props.bodyColumns).map(row => (
+              <Button key={`row-${row.id}`} plain onPress={() => toggleDetails($, row.id)}>
+                <Text color={row.badge.color} dimColor={row.badge.dim}>{row.badge.text}</Text>
+                <Text> </Text>
+                <Text inverse={shown.selected === row.id}>{row.name}</Text>
+                <Text dimColor>▕</Text>
+                {row.meter.map(part => <Text color={part.color} dimColor={part.dim}>{part.text}</Text>)}
+                <Text dimColor>▏ </Text>
+                <Text color={row.accent} dimColor={!row.isWorking}>{row.detail}</Text>
+                <Text color="gray">{row.tokens}</Text>
+              </Button>
+            ))}
+          </Box>
           <Box marginTop={1} flexDirection="row" flexWrap="wrap" columnGap={1}>
-            <Button key="prev" hotkey="k" onPress={() => moveCursor($, -1)}>prev</Button>
-            <Button key="next" hotkey="j" onPress={() => moveCursor($, 1)}>next</Button>
-            <Button key="details" hotkey="d" onPress={() => toggleDetails($, shown.cursor ?? MAIN)}>details</Button>
             <Button key="clear" hotkey="c" onPress={async () => {
               await update($, agents, all => all.filter(a => a.id === MAIN || a.status === 'working'))
               await update($, flows, () => [])
               const left = await read($, agents)
-              const kept = (id?: string) => (left.some(a => a.id === id) ? id : undefined)
-              await update($, view, v => ({ cursor: kept(v.cursor), selected: kept(v.selected) }))
+              await update($, view, v => (left.some(a => a.id === v.selected) ? v : {}))
             }}>clear finished</Button>
             <Button key="close" hotkey="q" onPress={() => $.ui.close({ id: PANE })}>close</Button>
           </Box>
