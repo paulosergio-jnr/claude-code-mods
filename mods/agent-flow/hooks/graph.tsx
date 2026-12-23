@@ -1,34 +1,27 @@
 import type { ClientModule, RenderElement } from 'claude-code'
 
-import type { AgentNode, AgentState, Flow } from '../types'
+import type { AgentNode, AgentState, Flow, View } from '../types'
+import { COLORS, FAILED, GLYPH, accentOf, activityOf, clip, count, duration, runSpan, span, stateOf } from './shared'
 
-type Props = { agents: AgentNode[]; flows: Flow[]; now: number }
-type State = { frame: number; selected?: string; cursor?: string }
+type Props = { agents: AgentNode[]; flows: Flow[]; view: View; now: number }
+type State = { frame: number }
 
 const TICK_MS = 90
 const TRAVEL_MS = 900 // how long a packet takes to cross between lanes
 const SPAWN_MS = 700 // how long a new lane's name stays highlighted
 const NARROW = 80
-const METER = 12 // width of the time-split meter in the summary rows
 const SPARK_SPAN_MS = 180_000 // how far back the sparkline reaches
 
 const SPINNER = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏']
 const SPARK = [' ', '▁', '▂', '▃', '▄', '▅', '▆', '▇', '█']
 
-const COLORS: Record<AgentState, string> = { thinking: '#ff9e3d', acting: '#5aa9ff', waiting: '#82c796' }
 const BRIGHT: Record<AgentState, string> = { thinking: '#ffc27d', acting: '#b4d7ff', waiting: '#c2e8cd' }
-const GLYPH: Record<AgentState, string> = { thinking: '▓', acting: '█', waiting: '░' }
-const FAILED = '#ff5f5f'
 
 const KIND_COLOR = { task: 'yellow', result: 'cyan', message: 'magenta' } as const
 const KIND_GLYPH = { task: '●', result: '◆', message: '✉' } as const
 
 const PROMPT_LINES = 12
 const ANSWER_LINES = 8
-
-// What the latest drawing laid out, for the pointer and key listeners: the
-// agent each drawn line belongs to, and the lanes in tree order.
-const layout: { owners: (string | undefined)[]; order: string[] } = { owners: [], order: [] }
 
 // The hooks module's clock, as an offset from this one. It times only the
 // animations (packets, new-lane highlight); the axis itself is the run's time.
@@ -64,28 +57,9 @@ const wrapText = (text: string, width: number) => {
   return out
 }
 
-const span = (ms: number) => {
-  const s = Math.max(0, Math.round(ms / 1000))
-  if (s < 60) return `${s}s`
-  if (s < 3600) return s % 60 === 0 ? `${s / 60}m` : `${Math.floor(s / 60)}m${s % 60}s`
-  return `${Math.floor(s / 3600)}h${Math.floor((s % 3600) / 60)}m`
-}
-
-const duration = (a: AgentNode) => (a.startedAt === undefined || a.endedAt === undefined ? '' : span(a.endedAt - a.startedAt))
-
-const count = (n: number) => (n < 1000 ? `${n}` : n < 1e6 ? `${(n / 1000).toFixed(1)}k` : `${(n / 1e6).toFixed(2)}M`)
-
 // A level as is; a number is a thinking budget in tokens.
 const effort = (a: AgentNode) =>
   a.effort === undefined ? 'n/a' : typeof a.effort === 'number' ? `budget ${count(a.effort)}` : a.effort
-
-const clip = (text: string, max: number) => (text.length > max ? text.slice(0, Math.max(0, max - 1)) + '…' : text)
-
-// The state an agent is in right now, if it is in one.
-const stateOf = (a: AgentNode): AgentState | undefined => {
-  const last = a.segments?.[a.segments.length - 1]
-  return last && last.to === undefined ? last.state : undefined
-}
 
 // Output tokens over the last few minutes, one bar per cell.
 const sparkline = (a: AgentNode, now: number, cells: number) => {
@@ -102,7 +76,7 @@ const sparkline = (a: AgentNode, now: number, cells: number) => {
 const sameStyle = (a: Cell, b: Cell) => a.color === b.color && a.dim === b.dim && a.bold === b.bold
 
 const GraphView: ClientModule<Props, State> = (props, surface) => {
-  const { Box, Text } = surface.elements
+  const { Box, Text, Button } = surface.elements
   const { agents, flows } = props
   const runEnd = props.now // the run's time: where the last event left it
 
@@ -113,27 +87,16 @@ const GraphView: ClientModule<Props, State> = (props, surface) => {
   const live = Date.now() + clockOffset
 
   const state: State = surface.state ?? { frame: 0 }
-  const set = (change: Partial<State>) => surface.setState({ ...(surface.state ?? state), ...change })
-  const select = (id: string) => set({ cursor: id, selected: surface.state?.selected === id ? undefined : id })
 
+  // No onKey here: a Client that listens for keys takes the whole keyboard at
+  // the first click. Lanes are Buttons, which leave it to the pane.
   if (surface.state === undefined) {
-    surface.every(TICK_MS, () => set({ frame: (surface.state?.frame ?? 0) + 1 }))
-    surface.onPointer(e => {
-      if (e.type !== 'down' || e.button !== 'left') return
-      const id = layout.owners[e.y]
-      if (id) select(id)
-    })
-    surface.onKey(e => {
-      const order = layout.order
-      if (order.length === 0) return
-      const at = order.indexOf(surface.state?.cursor ?? '')
-      if (e.key === 'down' || e.key === 'j') set({ cursor: order[Math.min(order.length - 1, at + 1)] })
-      else if (e.key === 'up' || e.key === 'k') set({ cursor: order[Math.max(0, at - 1)] })
-      else if ((e.key === 'return' || e.key === ' ') && at >= 0) select(order[at] as string)
-    })
+    surface.every(TICK_MS, () => surface.setState({ frame: (surface.state?.frame ?? 0) + 1 }))
     surface.setState(state)
   }
-  const { frame, selected, cursor } = state
+  const { frame } = state
+  const { selected } = props.view
+  const toggle = (id: string) => () => surface.post({ toggle: id })
   const width = surface.columns > 0 ? surface.columns : 80
   const isNarrow = width < NARROW
 
@@ -156,20 +119,14 @@ const GraphView: ClientModule<Props, State> = (props, surface) => {
 
   // --- the run's time: from its first activity to its last event, fitted to the width
 
-  const stamps = lanes.flatMap(l => (l.a.segments ?? []).flatMap(s => [s.from, s.to ?? runEnd]))
-  const t0 = stamps.length > 0 ? Math.min(...stamps) : runEnd
-  const t1 = stamps.length > 0 ? Math.max(...stamps) : runEnd
-  const total = Math.max(1000, t1 - t0)
+  const { t0, total } = runSpan(lanes.map(l => l.a), runEnd)
 
   // --- geometry: name | bars | tool or state
 
   const prefixOf = (l: Lane) => (l.depth > 0 ? ' ' + l.guides + (l.isLast ? '└ ' : '├ ') : '')
   const detailOf = (a: AgentNode) => {
     if (a.status === 'done' || a.status === 'failed') return `${a.status === 'failed' ? 'failed ' : ''}${duration(a)} · ${a.tools} tools`
-    const s = stateOf(a)
-    if (s === 'acting') return a.tool ?? 'acting'
-    if (s === 'thinking') return 'thinking'
-    return a.status === 'idle' ? 'idle' : 'waiting'
+    return activityOf(a)
   }
 
   const longestName = Math.max(10, ...lanes.map(l => prefixOf(l).length + l.a.label.length + 1))
@@ -304,11 +261,7 @@ const GraphView: ClientModule<Props, State> = (props, surface) => {
   }
 
   const lines: RenderElement[] = []
-  const owners: (string | undefined)[] = []
-  const line = (el: RenderElement, owner?: string) => {
-    lines.push(el)
-    owners.push(owner)
-  }
+  const line = (el: RenderElement) => lines.push(el)
 
   const details = (a: AgentNode) => {
     const wrapAt = Math.max(20, width - 2)
@@ -318,13 +271,12 @@ const GraphView: ClientModule<Props, State> = (props, surface) => {
           <Text color="gray">{label.padEnd(7)}</Text>
           {value}
         </Text>,
-        a.id,
       )
     const block = (label: string, text: string, max: number) => {
       const wrapped = wrapText(text, wrapAt)
-      line(<Text color="gray">{label}</Text>, a.id)
-      for (const one of wrapped.slice(0, max)) line(<Text wrap="truncate">  {one}</Text>, a.id)
-      if (wrapped.length > max) line(<Text dimColor>  … {wrapped.length - max} more lines</Text>, a.id)
+      line(<Text color="gray">{label}</Text>)
+      for (const one of wrapped.slice(0, max)) line(<Text wrap="truncate">  {one}</Text>)
+      if (wrapped.length > max) line(<Text dimColor>  … {wrapped.length - max} more lines</Text>)
     }
 
     const tokens =
@@ -359,11 +311,7 @@ const GraphView: ClientModule<Props, State> = (props, surface) => {
   const inState = (s: AgentState) => agents.filter(a => stateOf(a) === s).length
 
   const all: RenderElement[] = []
-  const allOwners: (string | undefined)[] = []
-  const push = (el: RenderElement, owner?: string) => {
-    all.push(el)
-    allOwners.push(owner)
-  }
+  const push = (el: RenderElement) => all.push(el)
 
   push(
     <Text wrap="truncate" dimColor>
@@ -381,27 +329,25 @@ const GraphView: ClientModule<Props, State> = (props, surface) => {
       ))}
     </Text>,
   )
-  push(<Text dimColor wrap="truncate">click a lane (or ↑/↓ and enter) for details</Text>)
+  push(<Text dimColor wrap="truncate">click a lane, or Tab to a row below and enter, for details</Text>)
 
   // --- timeline
 
-  const order: string[] = []
   lanes.forEach(({ a, guides, isLast, depth }, row) => {
-    order.push(a.id)
     const s = stateOf(a)
     const isWorking = a.status === 'working' && s !== 'waiting'
-    const isCursor = cursor === a.id
+    const isSelected = selected === a.id
     const age = a.startedAt === undefined ? Infinity : live - a.startedAt
     const ended = a.status === 'done' || a.status === 'failed'
-    const accent = a.status === 'failed' ? FAILED : s ? COLORS[s] : undefined
+    const accent = accentOf(a)
     const prefix = prefixOf({ a, guides, isLast, depth })
     const label = clip(a.label, Math.max(4, nameW - prefix.length - 1))
     const namePad = ' '.repeat(Math.max(1, nameW - prefix.length - label.length))
 
     line(
-      <Text key={a.id} wrap="truncate">
+      <Button key={`lane-${a.id}`} plain onPress={toggle(a.id)}>
         <Text dimColor>{prefix}</Text>
-        <Text bold={isWorking || depth === 0} dimColor={ended && !isCursor} inverse={isCursor || age < SPAWN_MS}>
+        <Text bold={isWorking || depth === 0} dimColor={ended && !isSelected} inverse={isSelected || age < SPAWN_MS}>
           {label}
         </Text>
         <Text>{namePad} </Text>
@@ -411,105 +357,25 @@ const GraphView: ClientModule<Props, State> = (props, surface) => {
         <Text color={accent} dimColor={!isWorking}>
           {' ' + clip(detailOf(a), toolW - 2)}
         </Text>
-      </Text>,
-      a.id,
+      </Button>,
     )
   })
 
-  lines.forEach((el, i) => push(el, owners[i]))
-
-  // --- the middle: the selected agent's details, only while one is selected
+  // --- the selected agent's details, only while one is selected
 
   const picked = selected ? byId.get(selected) : undefined
-  const middle: RenderElement[] = []
-  const middleOwners: (string | undefined)[] = []
   if (picked) {
-    lines.length = 0
-    owners.length = 0
     line(<Text> </Text>)
     line(
       <Text bold wrap="truncate">
         {picked.label}
         <Text dimColor> · {picked.type}</Text>
       </Text>,
-      picked.id,
     )
     details(picked)
-    lines.forEach((el, i) => {
-      middle.push(el)
-      middleOwners.push(owners[i])
-    })
   }
 
-  // --- the bottom: one row per agent: name, meter, tool or state, tokens, recent rate
-
-  // How long the agent has run against the whole run, as a bar: the filled part is
-  // coloured by how its time split between thinking, acting and waiting, the rest dotted.
-  const meterOf = (a: AgentNode, cells: number) => {
-    const spent: Record<AgentState, number> = { thinking: 0, acting: 0, waiting: 0 }
-    for (const sg of a.segments ?? []) spent[sg.state] += Math.max(0, (sg.to ?? runEnd) - sg.from)
-    const sum = spent.thinking + spent.acting + spent.waiting
-    const filled = sum === 0 ? 0 : Math.max(1, Math.min(cells, Math.round((sum / total) * cells)))
-    const out: Cell[] = []
-    for (const st of ['thinking', 'acting', 'waiting'] as const) {
-      const n = Math.round((spent[st] / (sum || 1)) * filled)
-      for (let i = 0; i < n && out.length < filled; i++) out.push({ ch: GLYPH[st], color: COLORS[st] })
-    }
-    while (out.length < filled) out.push({ ...(out[out.length - 1] as Cell) })
-    if (a.status === 'working' && filled > 0) {
-      const at = frame % filled
-      const cell = out[at] as Cell
-      const st = (Object.keys(COLORS) as AgentState[]).find(k => COLORS[k] === cell.color)
-      if (st) out[at] = { ...cell, color: BRIGHT[st] }
-    }
-    while (out.length < cells) out.push({ ch: '░', color: 'gray', dim: true })
-    return out
-  }
-
-  const rowDetail = (a: AgentNode) =>
-    a.status === 'done' ? `done ${duration(a)}` : a.status === 'failed' ? `failed ${duration(a)}` : detailOf(a)
-  const nameW2 = Math.min(Math.max(8, ...lanes.map(l => l.a.label.length + 2)), 18)
-  const toolW2 = Math.min(Math.max(10, ...lanes.map(l => rowDetail(l.a).length + 2)), 16)
-  const inW = 10 // room for the input count, so the output count sits well apart from it
-  const tokensW = inW + 8
-  let meterW = 12
-  const fixed = 2 + nameW2 + 2 + toolW2 + tokensW
-  if (fixed + meterW > width) meterW = Math.max(6, width - fixed)
-
-  const bottom: RenderElement[] = []
-  const bottomOwners: (string | undefined)[] = []
-  for (const { a } of lanes) {
-    const s = stateOf(a)
-    const isWorking = a.status === 'working' && s !== 'waiting'
-    const accent = a.status === 'failed' ? FAILED : s ? COLORS[s] : undefined
-    const tokensIn = `↑${count(a.tokensIn ?? 0)}`
-    const tokensOut = `↓${count(a.tokensOut ?? 0)}`
-    bottom.push(
-      <Text key={`row-${a.id}`} wrap="truncate">
-        {badge(a)}
-        <Text> </Text>
-        <Text inverse={cursor === a.id}>{clip(a.label, nameW2 - 1).padEnd(nameW2)}</Text>
-        <Text dimColor>▕</Text>
-        {runs(meterOf(a, meterW), `m-${a.id}`)}
-        <Text dimColor>▏ </Text>
-        <Text color={accent} dimColor={!isWorking}>
-          {clip(rowDetail(a), toolW2 - 1).padEnd(toolW2)}
-        </Text>
-        <Text color="gray">{tokensIn.padEnd(inW)}</Text>
-        <Text color="gray">{tokensOut}</Text>
-      </Text>,
-    )
-    bottomOwners.push(a.id)
-  }
-
-  // The bottom rows sit at the foot of the pane: whatever room is left is empty.
-  const filler = Math.max(1, surface.rows > 0 ? surface.rows - all.length - middle.length - bottom.length : 1)
-  middle.forEach((el, i) => push(el, middleOwners[i]))
-  for (let i = 0; i < filler; i++) push(<Text key={`gap-${i}`}> </Text>)
-  bottom.forEach((el, i) => push(el, bottomOwners[i]))
-
-  layout.owners = allOwners
-  layout.order = order
+  lines.forEach(el => push(el))
 
   return <Box flexDirection="column">{all}</Box>
 }

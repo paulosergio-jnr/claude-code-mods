@@ -42,8 +42,11 @@ export type Flow = {
   at: number
 }
 
+/** The agent whose details are open, if any. */
+export type View = { selected?: string }
+
 declare module 'claude-code' {
   interface PluginState {
-    'agent-flow': { agents: AgentNode[]; flows: Flow[] }
+    'agent-flow': { agents: AgentNode[]; flows: Flow[]; view: View }
   }
 }
